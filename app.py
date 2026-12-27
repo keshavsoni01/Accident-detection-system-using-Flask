@@ -2,18 +2,39 @@ import cv2
 from detection import AccidentDetectionModel
 import numpy as np
 import os
-from twilio.rest import Client
+import logging
 from werkzeug.utils import secure_filename
 from flask import Flask, render_template, Response, request, redirect, url_for, make_response
 
-# Twilio account credentials
-account_sid = 'ACe3be24cb4996f6abc9271916693a35fa'
-auth_token = '4993f6fe8fae7d356882749fd5f288e8'
-twilio_phone_number = '+15075007115'
-recipient_phone_number = '+918269787561'
+# Live SMS is explicitly opt-in. The bundled video is a demonstration.
+logger = logging.getLogger(__name__)
 
-# Initialize Twilio client
-client = Client(account_sid, auth_token)
+def send_demo_alert(probability):
+    if os.environ.get("TWILIO_SMS_ENABLED", "").strip().lower() != "true":
+        return False
+
+    config = {name: os.environ.get(name, "").strip() for name in (
+        "TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN",
+        "TWILIO_FROM_NUMBER", "TWILIO_TO_NUMBER"
+    )}
+    if not all(config.values()):
+        logger.warning("SMS alert skipped: incomplete Twilio configuration.")
+        return False
+
+    try:
+        from twilio.rest import Client
+        client = Client(config["TWILIO_ACCOUNT_SID"], config["TWILIO_AUTH_TOKEN"])
+        client.messages.create(
+            body=f"Accident detection DEMO: model score {probability:.2f}%.",
+            from_=config["TWILIO_FROM_NUMBER"],
+            to=config["TWILIO_TO_NUMBER"],
+        )
+        return True
+    except Exception:
+        # Do not expose credential or phone number details in application logs.
+        logger.warning("SMS alert could not be sent.")
+        return False
+
 
 # Initialize accident detection model and font
 model = AccidentDetectionModel("model.json", 'model_weights.h5')
@@ -25,32 +46,37 @@ app = Flask(__name__)
 # Define video capture function
 def video_stream():
     video = cv2.VideoCapture('demo2.mp4')
-    while True:
-        ret, frame = video.read()
-        gray_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        roi = cv2.resize(gray_frame, (250, 250))
+    alert_attempted = False
+    try:
+        while True:
+            ret, frame = video.read()
+            if not ret:
+                break
+            gray_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            roi = cv2.resize(gray_frame, (250, 250))
 
-        pred, prob = model.predict_accident(roi[np.newaxis, :, :])
-        if pred == "Accident":
-            prob = round(prob[0][0]*100, 2)
-            if prob > 97:
-                message = client.messages.create(
-                    body="An accident has been detected at the Medi-Caps University location: Google map link :- https://goo.gl/maps/MBc96nsoWdw41mMa9. with probability " + str(prob) + "%",
-                    from_=twilio_phone_number,
-                    to=recipient_phone_number
-                )
+            pred, prob = model.predict_accident(roi[np.newaxis, :, :])
+            if pred == "Accident":
+                prob = round(prob[0][0]*100, 2)
+                if prob > 97 and not alert_attempted:
+                    # At most one attempt per playback, even if several frames qualify.
+                    alert_attempted = True
+                    send_demo_alert(prob)
 
-            cv2.rectangle(frame, (0, 0), (280, 40), (0, 0, 0), -1)
-            cv2.putText(frame, pred+" "+str(prob), (20, 30), font, 1, (255, 255, 0), 2)
-        else:
-            cv2.rectangle(frame, (0, 0), (280, 40), (0, 0, 0), -1)
-            cv2.putText(frame, "No Accident", (20, 30), font, 1, (255, 255, 0), 2)
+                cv2.rectangle(frame, (0, 0), (280, 40), (0, 0, 0), -1)
+                cv2.putText(frame, pred+" "+str(prob), (20, 30), font, 1, (255, 255, 0), 2)
+            else:
+                cv2.rectangle(frame, (0, 0), (280, 40), (0, 0, 0), -1)
+                cv2.putText(frame, "No Accident", (20, 30), font, 1, (255, 255, 0), 2)
 
-        ret, jpeg = cv2.imencode('.jpg', frame)
-        frame = jpeg.tobytes()
+            ret, jpeg = cv2.imencode('.jpg', frame)
+            frame = jpeg.tobytes()
 
-        yield (b'--frame\r\n'
-               b'Content-Type: image/jpeg\r\n\r\n' + frame + b'\r\n')
+            yield (b'--frame\r\n'
+                   b'Content-Type: image/jpeg\r\n\r\n' + frame + b'\r\n')
+    finally:
+        video.release()
+
 
 # Define home route
 @app.route('/')
@@ -100,4 +126,4 @@ def image_upload():
 
 
 if __name__ == '__main__':
-    app.run(debug=True)
+    app.run(debug=False)
