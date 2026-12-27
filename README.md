@@ -31,6 +31,19 @@ Start the application by running the `app.py` file:
 python app.py
 ```
 
+The bundled video is a local demonstration; live SMS is **disabled by default**. No Twilio configuration is required to view the demo. The Flask development server runs with debug mode off.
+
+### Optional SMS demo
+Only enable this in a controlled local environment with a recipient you are authorized to contact. Set the following environment variables in your shell or secret manager before launching the app:
+
+- `TWILIO_SMS_ENABLED=true` (unset or any other value keeps alerts off)
+- `TWILIO_ACCOUNT_SID`
+- `TWILIO_AUTH_TOKEN`
+- `TWILIO_FROM_NUMBER`
+- `TWILIO_TO_NUMBER`
+
+Use newly issued credentials, never commit their values, and keep any local `.env` files out of Git. The app reads environment variables directly; it does not automatically load `.env` files. When explicitly enabled, the demo attempts at most one SMS per video playback, and the message is labeled as a demo. This is not a production emergency notification service.
+
 ---
 
 ## Dataset Information
